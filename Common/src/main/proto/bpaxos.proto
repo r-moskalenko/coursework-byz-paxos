@@ -1,0 +1,112 @@
+syntax = "proto3";
+option java_multiple_files = true;
+package com.roma.distr.grpc;
+
+message Ballot {
+  int32 round = 1;
+  int32 proposer_id = 2;
+}
+
+message SignedMessage {
+  int32 sender_id = 1;
+  bytes payload = 2;    // serialized Payload
+  bytes signature = 3;  // Ed25519 signature of payload by sender_id
+}
+
+message Payload {
+  oneof body {
+    Prepare prepare = 1;
+    Promise promise = 2;
+    Accept accept = 3;
+    Echo echo = 4;
+    Accepted accepted = 5;
+  }
+}
+
+message Prepare {
+  Ballot ballot = 1;
+}
+
+// Q signed Echo(ballot, value) from distinct acceptors.
+// A valid certificate proves that value was safe to choose at ballot.
+message Certificate {
+  Ballot ballot = 1;
+  int32 value = 2;
+  repeated SignedMessage echoes = 3;
+}
+
+message Promise {
+  Ballot ballot = 1;
+  bool has_vote = 2;
+  Certificate last_vote = 3; // highest-ballot certificate this acceptor holds
+}
+
+message Accept {
+  Ballot ballot = 1;
+  int32 value = 2;
+  repeated SignedMessage promises = 3; // Q signed Promise for this ballot
+}
+
+message Echo {
+  Ballot ballot = 1;
+  int32 value = 2;
+}
+
+message Accepted {
+  Ballot ballot = 1;
+  int32 value = 2;
+}
+
+message Ack {
+  bool ok = 1;
+  string reason = 2;
+  Ballot promised = 3; // set on rejection so the proposer can pick a higher ballot
+}
+
+message PrepareReply {
+  bool ok = 1;
+  SignedMessage promise = 2;
+  Ballot promised = 3;
+}
+
+message DecisionRequest {}
+
+message DecisionReply {
+  bool decided = 1;
+  int32 value = 2;
+  Ballot ballot = 3;
+  repeated SignedMessage proof = 4; // Q signed Accepted(ballot, value); clients verify it themselves
+}
+
+message ProposeRequest {
+  int32 value = 1;
+}
+
+message ProposeReply {
+  bool decided = 1;
+  DecisionReply decision = 2;
+  string reason = 3;
+}
+
+// Acceptor state persisted to disk before every reply (crash-recovery).
+message AcceptorState {
+  Ballot promised = 1;
+  Ballot echoed = 2;       // highest ballot this acceptor has echoed in (echo at most once per ballot)
+  bool has_vote = 3;
+  Certificate last_vote = 4;
+}
+
+service AcceptorRpc {
+  rpc Prepare(SignedMessage) returns (PrepareReply);
+  rpc Accept(SignedMessage) returns (Ack);
+  rpc Echo(SignedMessage) returns (Ack);
+}
+
+service LearnerRpc {
+  rpc Accepted(SignedMessage) returns (Ack);
+  rpc GetDecision(DecisionRequest) returns (DecisionReply);
+}
+
+service ProposerRpc {
+  rpc Propose(ProposeRequest) returns (ProposeReply);
+}
